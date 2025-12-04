@@ -1,0 +1,24 @@
+services:
+  flask:
+    build: .
+    expose:
+      - "8000"
+    volumes:
+      - .:/app
+      - ./app/uploads:/app/app/uploads
+    env_file:
+      - .env
+    command: gunicorn --bind 0.0.0.0:8000 run:app
+
+  nginx:
+    build:
+      context: ./nginx
+    ports:
+      - "${HTTPS_PORT}:443"
+    env_file:
+      - .env
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d
+      - ./nginx/certs:/etc/nginx/certs
+    depends_on:
+      - flask

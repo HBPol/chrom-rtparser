@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>CSV Parser</title>
+  <style>
+    #drop-zone {
+      border: 2px dashed #ccc;
+      padding: 40px;
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    table, th, td {
+      border: 1px solid #999;
+      border-collapse: collapse;
+      padding: 8px;
+    }
+    th {
+      background-color: #eee;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Empower to Benchling Data Parser</h1>
+  <p>
+  This tool helps to prepare chromatography results exported from Waters Empower™ for direct pasting into Benchling.
+  Upload one or more CSV files from Empower in the area below. Each file must include the following column headers (case-sentitive):
+  <code>SampleName</code>, <code>Retention Time</code>, <code>% Area</code>, <code>Mw</code>,
+  <code>Total Area</code>, <code>Date Acquired</code>, <code>Vial</code> and <code>Injection Volume</code>.
+  </p>
+  <div id="drop-zone">
+    Drag & Drop CSV Files Here or Click
+    <input type="file" id="file-input" accept=".csv" multiple>
+  </div>
+
+  <table id="file-table">
+    <thead>
+      <tr>
+        <th>Filename</th>
+        <th>Valid</th>
+        <th>Errors</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <br>
+  <button id="parse-btn" disabled>Parse</button>
+  <button id="reset-btn">Reset</button>
+
+  <h2>Parsed Results</h2>
+  <div id="results"></div>
+
+  <script>
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const fileTable = document.getElementById('file-table').querySelector('tbody');
+    const parseBtn = document.getElementById('parse-btn');
+    const resetBtn = document.getElementById('reset-btn');
+    const resultsDiv = document.getElementById('results');
+
+    let filesState = [];
+
+    function updateTable() {
+      fileTable.innerHTML = '';
+      let allValid = true;
+      filesState.forEach((f, i) => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${f.name}</td>
+          <td>${f.valid ? '✅' : '❌'}</td>
+          <td>${f.errors || ''}</td>
+          <td><button onclick="removeFile(${i})">Delete</button></td>
+        `;
+        fileTable.appendChild(row);
+        if (!f.valid) allValid = false;
+      });
+      parseBtn.disabled = !(filesState.length && allValid);
+    }
+
+    function removeFile(index) {
+      fetch('/delete_file', {
+        method: 'POST',
+        body: JSON.stringify({ filename: filesState[index].name }),
+        headers: { 'Content-Type': 'application/json' }
+      }).then(() => {
+        filesState.splice(index, 1);
+        updateTable();
+      });
+    }
+
+    function uploadFile(file) {
+      const formData = new FormData();
+      formData.append('file', file);
+      fetch('/upload', { method: 'POST', body: formData })
+        .then(res => res.json())
+        .then(data => {
+          filesState.push(data);
+          updateTable();
+        });
+    }
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); });
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      [...e.dataTransfer.files].forEach(uploadFile);
+    });
+
+    fileInput.addEventListener('change', () => {
+      [...fileInput.files].forEach(uploadFile);
+      fileInput.value = '';
+    });
+
+    parseBtn.addEventListener('click', () => {
+      fetch('/parse')
+        .then(res => res.json())
+        .then(data => {
+          console.log('Parsed data:', data);
+          const headers = [
+            "Outcome", "Sample", "Retention Time (Min)", "HMW species (%)", "Purity (%)",
+            "LMW species (%)", "Calculated MW (Da)", "Area Difference (%)", "Amount Injected (ug)",
+            "Total Area", "Attachment", "Comment", "Date"
+          ];
+
+          let html = '<table><thead><tr>' +
+                     headers.map(h => `<th>${h}</th>`).join('') +
+                     '</tr></thead><tbody>';
+
+          for (let row of data) {
+            html += '<tr>' + headers.map(h => `<td>${row[h] ?? ''}</td>`).join('') + '</tr>';
+          }
+
+          html += '</tbody></table>';
+          resultsDiv.innerHTML = html;
+        });
+});
+
+    resetBtn.addEventListener('click', () => {
+      fetch('/reset', { method: 'POST' }).then(() => {
+        filesState = [];
+        updateTable();
+        resultsDiv.innerHTML = '';
+      });
+    });
+  </script>
+
+  <button id="copy-btn" disabled>Copy to Clipboard</button>
+  <button id="download-csv-btn" disabled>Download CSV</button>
+  <button id="download-tsv-btn" disabled>Download TSV</button>
+
+  <script>
+    let lastParsedData = [];
+
+    function updateExportButtons(enabled) {
+      document.getElementById("copy-btn").disabled = !enabled;
+      document.getElementById("download-csv-btn").disabled = !enabled;
+      document.getElementById("download-tsv-btn").disabled = !enabled;
+    }
+
+    parseBtn.addEventListener('click', () => {
+      fetch('/parse')
+        .then(res => res.json())
+        .then(data => {
+          const headers = [
+            "Outcome", "Sample", "Retention Time (Min)", "HMW species (%)", "Purity (%)",
+            "LMW species (%)", "Calculated MW (Da)", "Area Difference (%)", "Amount Injected (ug)",
+            "Total Area", "Attachment", "Comment", "Date"
+          ];
+
+          lastParsedData = data;
+
+          let html = '<table><thead><tr>' +
+                     headers.map(h => `<th>${h}</th>`).join('') +
+                     '</tr></thead><tbody>';
+
+          for (let row of data) {
+            html += '<tr>' + headers.map(h => `<td>${row[h] ?? ''}</td>`).join('') + '</tr>';
+          }
+
+          html += '</tbody></table>';
+          resultsDiv.innerHTML = html;
+
+          updateExportButtons(true);
+        });
+    });
+
+    function convertToDelimited(delim = "\t") {
+      const headers = [
+        "Outcome", "Sample", "Retention Time (Min)", "HMW species (%)", "Purity (%)",
+        "LMW species (%)", "Calculated MW (Da)", "Area Difference (%)", "Amount Injected (ug)",
+        "Total Area", "Attachment", "Comment", "Date"
+      ];
+
+      return lastParsedData.map(row =>
+        headers.map(h => row[h] ?? '').join(delim)
+      ).join('\n');
+    }
+
+    document.getElementById("copy-btn").addEventListener("click", () => {
+      const text = convertToDelimited("\t");
+      navigator.clipboard.writeText(text).then(() => {
+        alert("Table copied to clipboard (without headers)");
+      });
+    });
+
+    document.getElementById("download-csv-btn").addEventListener("click", () => {
+      const headers = [
+        "Outcome", "Sample", "Retention Time (Min)", "HMW species (%)", "Purity (%)",
+        "LMW species (%)", "Calculated MW (Da)", "Area Difference (%)", "Amount Injected (ug)",
+        "Total Area", "Attachment", "Comment", "Date"
+      ];
+      const text = [headers.join(","), convertToDelimited(",")].join("\n");
+      const blob = new Blob([text], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "parsed_results.csv";
+      link.click();
+    });
+
+    document.getElementById("download-tsv-btn").addEventListener("click", () => {
+      const headers = [
+        "Outcome", "Sample", "Retention Time (Min)", "HMW species (%)", "Purity (%)",
+        "LMW species (%)", "Calculated MW (Da)", "Area Difference (%)", "Amount Injected (ug)",
+        "Total Area", "Attachment", "Comment", "Date"
+      ];
+      const text = [headers.join("\t"), convertToDelimited("\t")].join("\n");
+      const blob = new Blob([text], { type: "text/tab-separated-values" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "parsed_results.tsv";
+      link.click();
+    });
+  </script>
+</body>
+</html>
