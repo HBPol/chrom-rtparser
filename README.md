@@ -48,7 +48,7 @@ Header names can be adjusted in `app/config.py`.
 ## Quick start (Docker)
 
 ```bash
-git clone https://github.com/your-org/chrom-rtparser.git
+git clone https://github.com/HBPol/chrom-rtparser.git
 cd chrom-rtparser
 cp .env.sample .env
 docker compose up --build -d
